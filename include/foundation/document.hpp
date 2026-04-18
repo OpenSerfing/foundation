@@ -73,6 +73,14 @@ public:
     /// @return All matching elements in tree order.
     std::vector<std::shared_ptr<Node>> get_elements_by_class_name(std::string_view cls) const;
 
+    /// @brief Return the first element in the document tree that matches the CSS selector.
+    ///
+    /// Supported simple selectors: tag name, .class, #id, [attr], [attr=value].
+    /// Supported combinators: descendant (space) and child (>).
+    /// @param selector A CSS selector string.
+    /// @return The first matching element in tree order, or nullptr if not found.
+    std::shared_ptr<Node> querySelector(std::string_view selector) const;
+
     /// @brief Create a detached element node with the given tag name.
     ///
     /// The node is not attached to the tree. Use Node::append_child() or similar

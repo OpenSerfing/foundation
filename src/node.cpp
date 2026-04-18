@@ -69,6 +69,152 @@ bool class_list_contains(const std::string& class_attr, std::string_view cls) {
     return false;
 }
 
+struct SimpleSelector {
+    enum class Type { Tag, Class, Id, AttrPresence, AttrValue };
+    Type type;
+    std::string name;
+    std::string value;
+};
+
+enum class Combinator { Descendant, Child };
+
+struct SelectorStep {
+    std::vector<SimpleSelector> parts;
+    Combinator combinator;
+};
+
+using ParsedSelector = std::vector<SelectorStep>;
+
+static ParsedSelector parse_selector(std::string_view s) {
+    ParsedSelector result;
+    std::size_t i = 0;
+
+    auto skip_ws = [&]() {
+        while (i < s.size() && std::isspace(static_cast<unsigned char>(s[i]))) ++i;
+    };
+
+    Combinator pending = Combinator::Descendant;
+
+    while (i < s.size()) {
+        skip_ws();
+        if (i >= s.size()) break;
+
+        if (s[i] == '>') {
+            pending = Combinator::Child;
+            ++i;
+            continue;
+        }
+
+        SelectorStep step;
+        step.combinator = pending;
+        pending = Combinator::Descendant;
+
+        while (i < s.size() && !std::isspace(static_cast<unsigned char>(s[i])) && s[i] != '>') {
+            if (s[i] == '#') {
+                ++i;
+                std::size_t start = i;
+                while (i < s.size() && !std::isspace(static_cast<unsigned char>(s[i]))
+                       && s[i] != '>' && s[i] != '#' && s[i] != '.' && s[i] != '[')
+                    ++i;
+                if (i > start)
+                    step.parts.push_back({SimpleSelector::Type::Id, std::string(s.substr(start, i - start)), {}});
+            } else if (s[i] == '.') {
+                ++i;
+                std::size_t start = i;
+                while (i < s.size() && !std::isspace(static_cast<unsigned char>(s[i]))
+                       && s[i] != '>' && s[i] != '#' && s[i] != '.' && s[i] != '[')
+                    ++i;
+                if (i > start)
+                    step.parts.push_back({SimpleSelector::Type::Class, std::string(s.substr(start, i - start)), {}});
+            } else if (s[i] == '[') {
+                ++i;
+                std::size_t start = i;
+                while (i < s.size() && s[i] != ']') ++i;
+                std::string content(s.substr(start, i - start));
+                if (i < s.size()) ++i;
+
+                auto eq = content.find('=');
+                if (eq == std::string::npos) {
+                    step.parts.push_back({SimpleSelector::Type::AttrPresence, std::move(content), {}});
+                } else {
+                    std::string attr_name = content.substr(0, eq);
+                    std::string attr_val  = content.substr(eq + 1);
+                    if (!attr_val.empty() && (attr_val.front() == '"' || attr_val.front() == '\''))
+                        attr_val = attr_val.substr(1);
+                    if (!attr_val.empty() && (attr_val.back() == '"' || attr_val.back() == '\''))
+                        attr_val.pop_back();
+                    step.parts.push_back({SimpleSelector::Type::AttrValue, std::move(attr_name), std::move(attr_val)});
+                }
+            } else {
+                std::size_t start = i;
+                while (i < s.size() && !std::isspace(static_cast<unsigned char>(s[i]))
+                       && s[i] != '>' && s[i] != '#' && s[i] != '.' && s[i] != '[')
+                    ++i;
+                if (i > start)
+                    step.parts.push_back({SimpleSelector::Type::Tag, std::string(s.substr(start, i - start)), {}});
+            }
+        }
+
+        if (!step.parts.empty())
+            result.push_back(std::move(step));
+    }
+
+    return result;
+}
+
+static bool matches_simple(const Node& node, const SimpleSelector& sel) {
+    switch (sel.type) {
+    case SimpleSelector::Type::Tag:
+        return node.tag_name() == sel.name;
+    case SimpleSelector::Type::Class:
+        return node.has_class(sel.name);
+    case SimpleSelector::Type::Id:
+        return node.id() == sel.name;
+    case SimpleSelector::Type::AttrPresence:
+        return node.has_attribute(sel.name);
+    case SimpleSelector::Type::AttrValue:
+        return node.attribute(sel.name) == sel.value;
+    }
+    return false;
+}
+
+static bool matches_compound(const Node& node, const std::vector<SimpleSelector>& parts) {
+    if (!node.is_element()) return false;
+    for (const auto& part : parts)
+        if (!matches_simple(node, part)) return false;
+    return true;
+}
+
+static bool matches_selector(const Node& node, const ParsedSelector& sel, int step) {
+    if (!matches_compound(node, sel[static_cast<std::size_t>(step)].parts)) return false;
+    if (step == 0) return true;
+
+    if (sel[static_cast<std::size_t>(step)].combinator == Combinator::Child) {
+        auto parent = node.parent();
+        if (!parent) return false;
+        return matches_selector(*parent, sel, step - 1);
+    }
+
+    auto ancestor = node.parent();
+    while (ancestor) {
+        if (matches_selector(*ancestor, sel, step - 1)) return true;
+        ancestor = ancestor->parent();
+    }
+    return false;
+}
+
+static std::shared_ptr<Node> find_first_match(const std::shared_ptr<Node>& node,
+                                               const ParsedSelector& sel) {
+    if (node->is_element() && node->tag_name() != "#document") {
+        if (matches_selector(*node, sel, static_cast<int>(sel.size()) - 1))
+            return node;
+    }
+    for (const auto& child : node->children()) {
+        if (auto result = find_first_match(child, sel)) return result;
+    }
+    return nullptr;
+}
+
 } // namespace
 
 Node::Node(NodeType type, std::string data)
@@ -315,6 +461,12 @@ std::vector<std::shared_ptr<Node>> Node::get_elements_by_class_name(std::string_
     std::vector<std::shared_ptr<Node>> results;
     collect_by_class(cls, results);
     return results;
+}
+
+std::shared_ptr<Node> Node::querySelector(std::string_view selector) {
+    auto parsed = parse_selector(selector);
+    if (parsed.empty()) return nullptr;
+    return find_first_match(shared_from_this(), parsed);
 }
 
 void Node::collect_by_tag(std::string_view tag, std::vector<std::shared_ptr<Node>>& out) {

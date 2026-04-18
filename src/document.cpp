@@ -57,6 +57,10 @@ std::vector<std::shared_ptr<Node>> Document::get_elements_by_class_name(std::str
     return m_root->get_elements_by_class_name(cls);
 }
 
+std::shared_ptr<Node> Document::querySelector(std::string_view selector) const {
+    return m_root->querySelector(selector);
+}
+
 std::shared_ptr<Node> Document::create_element(std::string tag_name) const {
     return Node::create_element(std::move(tag_name));
 }

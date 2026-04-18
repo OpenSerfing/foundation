@@ -16,7 +16,7 @@ based on real-world usage and community feedback.
 
 ## 0.2.0 — CSS Selector Support
 
-- [ ] `querySelector(std::string_view selector)` — return first matching element
+- [x] `querySelector(std::string_view selector)` — return first matching element
 - [ ] `querySelectorAll(std::string_view selector)` — return all matching elements
 - [ ] Supported selectors: tag name, `.class`, `#id`, `[attr]`, `[attr=value]`, descendant (` `), child (`>`)
 
